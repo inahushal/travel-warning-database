@@ -142,7 +142,9 @@ def build_page(rows, changes):
     recent = "".join(
         f"<li>{c['fetched'][:10]}: {html.escape(c['country'])} ({c['source']}) "
         f"level {c['previous']} to {c['level']}</li>"
-        for c in [c for c in changes if c.get("previous")][-30:][::-1]) or "<li>No changes recorded yet.</li>"
+        for c in [c for c in changes if c.get("previous")][-30:][::-1]) or (
+        f"<li>No level changes from {min((c['fetched'] for c in changes), default=NOW)[:10]} "
+        f"to {NOW[:10]}.</li>")
     Path("index.html").write_text(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Travel Warning Database</title>
 <style>body{{font-family:system-ui,sans-serif;max-width:1100px;margin:auto;padding:16px;color:#222;background:#fff}}
