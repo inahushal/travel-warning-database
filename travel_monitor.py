@@ -12,6 +12,7 @@ import csv
 import html
 import re
 import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,9 +20,13 @@ import requests
 
 HEADERS = {"User-Agent": "travel-warning-database (student portfolio project)"}
 FIELDS = ["country", "source", "level", "original", "regional", "updated", "link", "fetched"]
-ALIASES = {"burma": "myanmar", "burmamyanmar": "myanmar", "myanmarburma": "myanmar",
-           "turkiye": "turkey", "cotedivoireivorycoast": "cotedivoire",
-           "thebahamas": "bahamas", "thegambia": "gambia"}
+ALIASES = {"burma": "myanmar", "turkiye": "turkey", "swaziland": "eswatini",
+           "capeverde": "caboverde", "usa": "unitedstates", "macau": "macao",
+           "kyrgyzrepublic": "kyrgyzstan", "congo": "republiccongo",
+           "republicofcongo": "republiccongo", "democraticrepublicofcongo": "drcongo",
+           "democraticrepubliccongo": "drcongo"}
+# Flag codes: Canada's feed supplies most; these fill gaps.
+ISO = {"palestine": "ps", "westernsahara": "eh", "kosovo": "xk"}
 NOW = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
@@ -47,7 +52,7 @@ def us():
     for a in get("https://cadataapi.state.gov/api/TravelAdvisories"):
         m = re.match(r"(.+?)\s*[-–]\s*Level (\d):\s*(.+)", a.get("Title", ""))
         if m:
-            out.append(row(m[1], "US", m[2], m[3].strip(), "", a.get("Updated"), a.get("Link", "")))
+            out.append(row(m[1].replace(" Travel Advisory", ""), "US", m[2], m[3].strip(), "", a.get("Updated"), a.get("Link", "")))
     return out
 
 
@@ -57,6 +62,7 @@ def canada():
     for c in data.values():
         eng = c.get("eng", {})
         published = c.get("date-published") or {}
+        ISO[key(c.get("country-eng") or eng.get("name", ""))] = str(c.get("country-iso", "")).lower()
         out.append(row(c.get("country-eng") or eng.get("name", ""), "Canada",
                        int(c["advisory-state"]) + 1, eng.get("advisory-text", ""),
                        "yes" if c.get("has-regional-advisory") else "",
@@ -87,8 +93,20 @@ def uk():
 
 
 def key(name):
-    k = re.sub(r"[^a-z]", "", name.lower().replace("ü", "u").replace("ô", "o"))
+    k = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    k = re.sub(r"\(.*?\)|, the$", "", k).replace("&", "and")
+    k = re.sub(r"\bsaint\b", "st", k)
+    k = re.sub(r"\bthe\b", "", k)
+    k = re.sub(r"[^a-z]", "", k)
     return ALIASES.get(k, k)
+
+
+def flag(k):
+    code = ISO.get(k, "")
+    if not re.fullmatch("[a-z]{2}", code):
+        return ""
+    return (f"<img src='https://flagcdn.com/w40/{code}.png' width='24' alt='' loading='lazy' "
+            "style='vertical-align:middle;margin-right:8px'>")
 
 
 def read(path):
@@ -119,7 +137,7 @@ def build_page(rows, changes):
                 f"<b>{r['level']}</b> {html.escape(r['original'] + note)}</a></td>")
 
     body = "".join(
-        f"<tr><th>{html.escape(v['name'])}</th>{cell(v.get('US'))}{cell(v.get('UK'))}{cell(v.get('Canada'))}</tr>"
+        f"<tr><th>{flag(key(v['name']))}{html.escape(v['name'])}</th>{cell(v.get('US'))}{cell(v.get('UK'))}{cell(v.get('Canada'))}</tr>"
         for v in sorted(table.values(), key=lambda v: v["name"]))
     recent = "".join(
         f"<li>{c['fetched'][:10]}: {html.escape(c['country'])} ({c['source']}) "
@@ -152,7 +170,8 @@ def main():
         print(f"  {len(got)} countries")
         if len(got) < 150:     # a partial or changed feed must not overwrite good data
             raise SystemExit(f"{name}: too few records. The feed format may have changed.")
-        rows += got
+        # keep one entry per country (the most recently updated one)
+        rows += {key(r["country"]): r for r in sorted(got, key=lambda r: r["updated"])}.values()
     old = {(key(r["country"]), r["source"]): r for r in read("current.csv")}
     history = read("history.csv")
     for r in rows:
